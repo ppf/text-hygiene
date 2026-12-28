@@ -24,7 +24,10 @@ saw_actionable=0
 saw_report=0
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
+trap 'rm -rf "$tmp"' EXIT
+# A signal must end the hook non-zero, or git takes it for a pass.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # ACMR, not ACM: git reports `git mv` plus an edit as R, and an R-filtered-out path
 # was never scanned at all.
