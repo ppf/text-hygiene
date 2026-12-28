@@ -31,8 +31,11 @@ trap 'exit 143' TERM
 
 # ACMR, not ACM: git reports `git mv` plus an edit as R, and an R-filtered-out path
 # was never scanned at all.
-git diff --cached --name-only --diff-filter=ACMR -z \
-    | tr '\0' '\n' > "$tmp/paths"
+if ! git diff --cached --name-only --diff-filter=ACMR -z > "$tmp/raw"; then
+    echo "pre-commit: git diff failed to list staged paths" >&2
+    exit 2
+fi
+tr '\0' '\n' < "$tmp/raw" > "$tmp/paths"
 [ -s "$tmp/paths" ] || exit 0
 
 raise_status() {
@@ -52,9 +55,12 @@ check_one() {
     path=$1
     profile=$(profile_for "$path")
     rc=0
-    git show ":$path" \
-        | text-hygiene inspect - --label "$path" --profile "$profile" \
-            --fail-on report > "$tmp/out" 2> "$tmp/err" || rc=$?
+    if ! git show ":$path" > "$tmp/blob"; then
+        echo "pre-commit: git show failed for $path" >&2
+        exit 2
+    fi
+    text-hygiene inspect - --label "$path" --profile "$profile" \
+        --fail-on report < "$tmp/blob" > "$tmp/out" 2> "$tmp/err" || rc=$?
 
     if [ "$rc" -ge 2 ]; then
         # Inputs the tool cannot meaningfully read are skipped, not treated as a

@@ -205,3 +205,23 @@ def test_signal_blocks_the_commit_and_removes_the_temp_folder(repo, sig, status)
 
     assert result.returncode == status, result.stderr
     assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.parametrize("command", ["diff", "show"])
+@pytest.mark.parametrize("failure",
+                         ["exit 42", 'kill -KILL "$$"', "printf clean; exit 42"])
+def test_failed_git_read_blocks_commit(repo, command, failure):
+    path, env = repo
+    stage(repo, "note.md", f"hel{ZWSP}lo\n")
+    shims = path / "shims"
+    shims.mkdir()
+    git = shims / "git"
+    git.write_text(f'#!/bin/sh\nif [ "$1" = "{command}" ]; then {failure}; fi\n'
+                   f'exec "{shutil.which("git")}" "$@"\n')
+    git.chmod(0o755)
+    env["GIT_EXEC_PATH"] = str(shims)
+    env["PATH"] = f"{shims}{os.pathsep}{env['PATH']}"
+
+    result = commit(repo)
+    assert result.returncode != 0
+    assert f"pre-commit: git {command} failed" in result.stderr
