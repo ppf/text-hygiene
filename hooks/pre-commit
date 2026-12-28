@@ -30,7 +30,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # With rename detection off, each raw record has one path and a rename adds its destination.
-if ! git diff --cached --raw --no-renames --diff-filter=AM -z > "$tmp/paths"; then
+if ! git diff --cached --raw --no-renames --diff-filter=AMT -z > "$tmp/paths"; then
     echo "pre-commit: git diff failed to list staged paths" >&2
     exit 2
 fi
@@ -53,11 +53,11 @@ check_one() {
     path=$1
     profile=$(profile_for "$path")
     rc=0
-    if ! git show ":$path" > "$tmp/blob"; then
+    if ! git show ":0:$path" > "$tmp/blob"; then
         echo "pre-commit: git show failed for $path" >&2
         exit 2
     fi
-    text-hygiene inspect - --label "$path" --profile "$profile" \
+    text-hygiene inspect - --label="$path" --profile "$profile" \
         --fail-on report < "$tmp/blob" > "$tmp/out" 2> "$tmp/err" || rc=$?
 
     if [ "$rc" -ge 2 ]; then

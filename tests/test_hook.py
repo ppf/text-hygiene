@@ -59,7 +59,7 @@ def stage(repo, name, content):
     target = path / name
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
-    subprocess.run(["git", "-C", str(path), "add", name], check=True, env=env)
+    subprocess.run(["git", "-C", str(path), "add", "--", name], check=True, env=env)
     return target
 
 
@@ -227,14 +227,36 @@ def test_failed_git_read_blocks_commit(repo, command, failure):
     assert f"pre-commit: git {command} failed" in result.stderr
 
 
-def test_newline_in_staged_path(repo):
-    name = "first\nlast.md"
+@pytest.mark.parametrize("name", ["first\nlast.md", "1:foo.md", "-dash.md"])
+def test_special_staged_path(repo, name):
     stage(repo, name, "clean\n")
     assert commit(repo).returncode == 0
     stage(repo, name, f"hel{ZWSP}lo\n")
     result = commit(repo)
     assert result.returncode != 0
     assert "U+200B" in result.stderr
+
+
+def test_symlink_replaced_by_regular_file_is_scanned(repo):
+    path, env = repo
+    link = path / "link.md"
+    link.symlink_to("target")
+    subprocess.run(["git", "add", "--", link.name], cwd=path, env=env, check=True)
+    assert commit(repo).returncode == 0
+
+    replacement = path / "replacement"
+    replacement.write_text(f"hel{ZWSP}lo\n", encoding="utf-8")
+    replacement.replace(link)
+    subprocess.run(["git", "add", "--", link.name], cwd=path, env=env, check=True)
+    result = commit(repo)
+    assert result.returncode != 0
+    assert "U+200B" in result.stderr
+
+
+def test_readme_matches_hook_diff_filter():
+    flags = "--no-renames --diff-filter=AMT"
+    assert flags in HOOK.read_text(encoding="utf-8")
+    assert flags in (ROOT / "README.md").read_text(encoding="utf-8")
 
 
 def test_gitlink_does_not_need_a_local_commit_object(repo):
