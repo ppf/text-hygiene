@@ -225,3 +225,20 @@ def test_failed_git_read_blocks_commit(repo, command, failure):
     result = commit(repo)
     assert result.returncode != 0
     assert f"pre-commit: git {command} failed" in result.stderr
+
+
+def test_newline_in_staged_path(repo):
+    name = "first\nlast.md"
+    stage(repo, name, "clean\n")
+    assert commit(repo).returncode == 0
+    stage(repo, name, f"hel{ZWSP}lo\n")
+    result = commit(repo)
+    assert result.returncode != 0
+    assert "U+200B" in result.stderr
+
+
+def test_gitlink_does_not_need_a_local_commit_object(repo):
+    path, env = repo
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo",
+                    f"160000,{'1' * 40},module"], cwd=path, env=env, check=True)
+    assert commit(repo).returncode == 0

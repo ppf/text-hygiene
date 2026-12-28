@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Block invisible Unicode from entering the repo.
 #
 # Reads the STAGED BLOB for each path, never the working tree. Checking the file on
@@ -29,13 +29,11 @@ trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# ACMR, not ACM: git reports `git mv` plus an edit as R, and an R-filtered-out path
-# was never scanned at all.
-if ! git diff --cached --name-only --diff-filter=ACMR -z > "$tmp/raw"; then
+# With rename detection off, each raw record has one path and a rename adds its destination.
+if ! git diff --cached --raw --no-renames --diff-filter=AM -z > "$tmp/paths"; then
     echo "pre-commit: git diff failed to list staged paths" >&2
     exit 2
 fi
-tr '\0' '\n' < "$tmp/raw" > "$tmp/paths"
 [ -s "$tmp/paths" ] || exit 0
 
 raise_status() {
@@ -90,19 +88,25 @@ check_one() {
     raise_status "$rc"
 }
 
-py_files=""
-while IFS= read -r path; do
-    [ -n "$path" ] || continue
+py_files=()
+while IFS= read -r -d '' header; do
+    if ! IFS= read -r -d '' path; then
+        echo "pre-commit: incomplete git diff record" >&2
+        exit 2
+    fi
+    # A gitlink names a commit in another repository, not a staged blob.
+    case $header in
+        :??????\ 160000\ *) continue ;;
+    esac
     check_one "$path"
     case $path in
-        *.py) py_files="$py_files $path" ;;
+        *.py) py_files+=("$path") ;;
     esac
 done < "$tmp/paths"
 
-if [ -n "$py_files" ] && command -v ruff >/dev/null 2>&1; then
+if [ "${#py_files[@]}" -gt 0 ] && command -v ruff >/dev/null 2>&1; then
     rc=0
-    # shellcheck disable=SC2086
-    ruff check --select RUF001,RUF002,RUF003,PLE2502 $py_files || rc=$?
+    ruff check --select RUF001,RUF002,RUF003,PLE2502 -- "${py_files[@]}" || rc=$?
     # ruff exits >=2 when it fails to run; keep that distinct from "found findings".
     if [ "$rc" -ge 2 ]; then
         rc=2
