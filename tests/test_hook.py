@@ -59,7 +59,7 @@ def stage(repo, name, content):
     target = path / name
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
-    subprocess.run(["git", "-C", str(path), "add", name], check=True, env=env)
+    subprocess.run(["git", "-C", str(path), "add", "--", name], check=True, env=env)
     return target
 
 
@@ -205,3 +205,62 @@ def test_signal_blocks_the_commit_and_removes_the_temp_folder(repo, sig, status)
 
     assert result.returncode == status, result.stderr
     assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.parametrize("command", ["diff", "show"])
+@pytest.mark.parametrize("failure",
+                         ["exit 42", 'kill -KILL "$$"', "printf clean; exit 42"])
+def test_failed_git_read_blocks_commit(repo, command, failure):
+    path, env = repo
+    stage(repo, "note.md", f"hel{ZWSP}lo\n")
+    shims = path / "shims"
+    shims.mkdir()
+    git = shims / "git"
+    git.write_text(f'#!/bin/sh\nif [ "$1" = "{command}" ]; then {failure}; fi\n'
+                   f'exec "{shutil.which("git")}" "$@"\n')
+    git.chmod(0o755)
+    env["GIT_EXEC_PATH"] = str(shims)
+    env["PATH"] = f"{shims}{os.pathsep}{env['PATH']}"
+
+    result = commit(repo)
+    assert result.returncode != 0
+    assert f"pre-commit: git {command} failed" in result.stderr
+
+
+@pytest.mark.parametrize("name", ["first\nlast.md", "1:foo.md", "-dash.md"])
+def test_special_staged_path(repo, name):
+    stage(repo, name, "clean\n")
+    assert commit(repo).returncode == 0
+    stage(repo, name, f"hel{ZWSP}lo\n")
+    result = commit(repo)
+    assert result.returncode != 0
+    assert "U+200B" in result.stderr
+
+
+def test_symlink_replaced_by_regular_file_is_scanned(repo):
+    path, env = repo
+    link = path / "link.md"
+    link.symlink_to("target")
+    subprocess.run(["git", "add", "--", link.name], cwd=path, env=env, check=True)
+    assert commit(repo).returncode == 0
+
+    replacement = path / "replacement"
+    replacement.write_text(f"hel{ZWSP}lo\n", encoding="utf-8")
+    replacement.replace(link)
+    subprocess.run(["git", "add", "--", link.name], cwd=path, env=env, check=True)
+    result = commit(repo)
+    assert result.returncode != 0
+    assert "U+200B" in result.stderr
+
+
+def test_readme_matches_hook_diff_filter():
+    flags = "--no-renames --diff-filter=AMT"
+    assert flags in HOOK.read_text(encoding="utf-8")
+    assert flags in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_gitlink_does_not_need_a_local_commit_object(repo):
+    path, env = repo
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo",
+                    f"160000,{'1' * 40},module"], cwd=path, env=env, check=True)
+    assert commit(repo).returncode == 0

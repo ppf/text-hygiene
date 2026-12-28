@@ -148,7 +148,7 @@ git config core.hooksPath .githooks
 **The hook reads the staged blob, never the working tree.** Checking the file on disk
 approves content git is not about to commit: fix the file, commit again without
 re-staging, and the worktree is clean while the index still carries the character.
-`git add -p` diverges the same way. Every finding is read from `git show :path`.
+`git add -p` diverges the same way. Every finding is read from `git show :0:path`.
 
 Documentation (`.md`, `.mdx`, `.rst`, `.txt`, `.adoc`, `.tex`) is checked with `prose`;
 everything else gets `code`. Docs legitimately contain emoji and other scripts, and
@@ -165,8 +165,8 @@ files in the repo.
 
 Binary, oversize and non-UTF-8 files are **skipped with a notice**, not treated as tool
 failures — otherwise one PNG blocks every commit in the repo with no way to comply.
-Renames are included (`--diff-filter=ACMR`): git classifies `git mv` plus an edit as
-`R`, and an `R`-filtered-out path was never scanned at all.
+The hook uses `--no-renames --diff-filter=AMT` to scan additions, modifications and
+type changes. Git reports a rename destination as an addition, even after an edit.
 
 The repo passes its own hook, and a test enforces that source files contain no *literal*
 invisible characters — escapes only. Nobody can review a `U+200D` they cannot see.
