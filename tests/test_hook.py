@@ -14,6 +14,7 @@ Two traps that make hook tests pass vacuously, both hit during review:
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -173,3 +174,34 @@ def test_shielded_carrier_run_is_blocked(repo):
 def test_trojan_source_bidi_is_blocked(repo):
     stage(repo, "note.md", "admin\u202e txet\n")
     assert commit(repo).returncode != 0
+
+
+# --- a killed hook must block the commit ------------------------------------
+
+@pytest.mark.parametrize("sig,status", [("INT", 130), ("TERM", 143)])
+def test_signal_blocks_the_commit_and_removes_the_temp_folder(repo, sig, status):
+    """The trap cleaned up without exiting, so the hook carried on, found no path
+    list and passed the commit unscanned."""
+    path, env = repo
+    stage(repo, "c.md", f"hel{ZWSP}lo\n")
+    scratch, shims = path / "scratch", path / "shims"
+    scratch.mkdir()
+    shims.mkdir()
+    # `git diff` signals the hook alone; mktemp is pinned because macOS ignores TMPDIR.
+    for name, body in [
+        ("git", f'[ "$1" != diff ] || {{ kill -{sig} "$PPID"; exit 0; }}\n'
+                f'exec "{shutil.which("git")}" "$@"\n'),
+        ("mktemp", f'exec "{shutil.which("mktemp")}" -d "{scratch}/hook.XXXXXX"\n'),
+    ]:
+        (shims / name).write_text(f"#!/bin/sh\n{body}")
+        (shims / name).chmod(0o755)
+
+    result = subprocess.run(
+        [str(path / ".githooks/pre-commit")], cwd=path, capture_output=True,
+        text=True, check=False,
+        env=dict(env, PATH=f"{shims}{os.pathsep}{env['PATH']}"),
+        # A background test run inherits an ignored SIGINT, which sh cannot trap.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+
+    assert result.returncode == status, result.stderr
+    assert list(scratch.iterdir()) == []
